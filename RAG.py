@@ -7,11 +7,11 @@ from collections import Counter
 import numpy as np
 
 
-# ---------- 1. Chunking: split on paragraphs, pack to ~max_words with overlap ----------
+# ---------- 1. Chunking: sliding window of max_words words with overlap ----------
 def chunk_text(text, doc_id, max_words=120, overlap=20):
-    words, chunks = [], []
-    for para in [p.strip() for p in text.split("\n\n") if p.strip()]:
-        words.extend(para.split())
+    if not 0 <= overlap < max_words:
+        raise ValueError("need 0 <= overlap < max_words")
+    words, chunks = text.split(), []
     start = 0
     while start < len(words):
         piece = words[start : start + max_words]
@@ -26,14 +26,14 @@ def chunk_text(text, doc_id, max_words=120, overlap=20):
 
 # ---------- 2. BM25 from scratch ----------
 def tokenize(s):
-    return re.findall(r"[a-z0-9_]+", s.lower())
+    return re.findall(r"\w+", s.lower())
 
 
 class BM25:
     def __init__(self, docs, k1=1.5, b=0.75):
         self.toks = [tokenize(d) for d in docs]
         self.k1, self.b = k1, b
-        self.avgdl = sum(map(len, self.toks)) / len(self.toks)
+        self.avgdl = sum(map(len, self.toks)) / max(len(self.toks), 1) or 1  # no empty-corpus crash
         df = Counter(t for doc in self.toks for t in set(doc))
         n = len(self.toks)
         self.idf = {t: math.log(1 + (n - f + 0.5) / (f + 0.5)) for t, f in df.items()}
@@ -56,7 +56,7 @@ class BM25:
 class DenseIndex:
     def __init__(self, docs, encoder):
         self.encoder = encoder
-        self.emb = self._norm(encoder.encode(docs))
+        self.emb = self._norm(encoder.encode(docs)) if docs else np.zeros((0, 0))
 
     @staticmethod
     def _norm(m):
@@ -64,6 +64,8 @@ class DenseIndex:
         return m / np.linalg.norm(m, axis=1, keepdims=True).clip(1e-9)
 
     def scores(self, query):
+        if not len(self.emb):
+            return np.zeros(0)
         return self.emb @ self._norm(self.encoder.encode([query]))[0]  # cosine similarity
 
 
@@ -77,8 +79,14 @@ class HybridRetriever:
 
     def search(self, query, k=5, pool=20, rrf_k=60):
         fused = {}
-        for s in (self.bm25.scores(query), self.dense.scores(query)):
-            for rank, idx in enumerate(np.argsort(s)[::-1][:pool]):
+        bm25, dense = self.bm25.scores(query), self.dense.scores(query)
+        # A zero BM25 score means no word matched, so it earns no fusion points.
+        rankings = (
+            [i for i in np.argsort(bm25)[::-1] if bm25[i] > 0],
+            np.argsort(dense)[::-1],
+        )
+        for ranking in rankings:
+            for rank, idx in enumerate(ranking[:pool]):
                 fused[idx] = fused.get(idx, 0.0) + 1.0 / (rrf_k + rank + 1)
         best = sorted(fused, key=fused.get, reverse=True)[:k]
         return [self.chunks[i] | {"score": round(fused[i], 4)} for i in best]
@@ -98,13 +106,16 @@ def generate(prompt):
     import anthropic  # pip install anthropic; needs ANTHROPIC_API_KEY
 
     client = anthropic.Anthropic()
-    msg = client.messages.create(
+    msg = client.beta.messages.create(
         model="claude-sonnet-5-5",
-        max_tokens=400,
-        temperature=0,
+        max_tokens=16000,  # thinking counts toward this limit
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",  # retry on another model if the request is refused
         messages=[{"role": "user", "content": prompt}],
     )
-    return msg.content[0].text
+    if msg.stop_reason == "refusal":
+        raise RuntimeError("The model declined to answer this request.")
+    return "".join(block.text for block in msg.content if block.type == "text")
 
 
 # ---------- 6. Retrieval evaluation ----------
@@ -121,13 +132,15 @@ if __name__ == "__main__":
     encoder = SentenceTransformer("BAAI/bge-small-en-v1.5")
 
     # Offline stand-in if you want to run without downloading a model:
+    # import zlib
+    #
     # class TrigramEncoder:
     #     def encode(self, texts, dim=512):
     #         out = np.zeros((len(texts), dim))
     #         for i, t in enumerate(texts):
     #             t = f" {t.lower()} "
     #             for j in range(len(t) - 2):
-    #                 out[i, hash(t[j : j + 3]) % dim] += 1
+    #                 out[i, zlib.crc32(t[j : j + 3].encode()) % dim] += 1
     #         return out
     # encoder = TrigramEncoder()
 
