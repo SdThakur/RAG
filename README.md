@@ -59,6 +59,26 @@ Any object with an `encode(list_of_strings)` method that returns a 2-D array wor
 | Generation | `generate` | Calls the Anthropic API and returns the answer text. |
 | Evaluation | `recall_at_k` | Share of questions whose expected document appears in the top `k` chunks. |
 
+## Evaluate retrieval
+
+`evaluate.py` scores retrieval on the [SciFact](https://github.com/allenai/scifact) benchmark: 188 dev claims with labelled evidence, searched against 5,183 scientific abstracts.
+
+```bash
+curl -LO https://scifact.s3-us-west-2.amazonaws.com/release/latest/data.tar.gz
+tar -xzf data.tar.gz
+python evaluate.py data
+```
+
+Add `--bm25` to run keyword search only, without downloading the embedding model. Encoding all the chunks for dense search takes much longer on a CPU than the keyword search does.
+
+`hit@k` is the share of claims with at least one evidence abstract in the top `k`. `MRR@10` rewards ranking the first one higher.
+
+| Method | hit@1 | hit@3 | hit@10 | MRR@10 |
+|---|---|---|---|---|
+| BM25 | 0.670 | 0.814 | 0.910 | 0.757 |
+| Dense | not yet measured | | | |
+| Hybrid | not yet measured | | | |
+
 ## Calling Claude
 
 `generate(prompt)` needs Anthropic credentials:
@@ -73,4 +93,5 @@ If a request is refused, the API retries it on a fallback model. `generate` rais
 
 - Keyword search splits on non-word characters, so languages written without spaces, such as Chinese or Japanese, are matched poorly.
 - The default embedding model is trained for English.
-- The evaluation is a four-question smoke test, not a measure of retrieval quality.
+- The demo's four-question check is only a smoke test. Use `evaluate.py` to measure retrieval.
+- SciFact covers scientific claims, so its scores may not carry over to other kinds of documents.
