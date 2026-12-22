@@ -8,10 +8,10 @@ documents -> chunk -> BM25 + dense embeddings -> Reciprocal Rank Fusion -> promp
 
 ## Setup
 
-Requires Python 3.9 or later.
+Requires Python 3.10 or later.
 
 ```bash
-pip install numpy sentence-transformers anthropic
+pip install -r requirements.txt
 ```
 
 The first run downloads the `BAAI/bge-small-en-v1.5` embedding model from Hugging Face.
@@ -51,12 +51,12 @@ Any object with an `encode(list_of_strings)` method that returns a 2-D array wor
 
 | Step | Function or class | Notes |
 |---|---|---|
-| Chunking | `chunk_text` | Sliding window of `max_words` (120) words with `overlap` (20). Paragraph breaks are not preserved. |
-| Keyword search | `BM25` | Written from scratch, `k1=1.5`, `b=0.75`. Tokens are `a-z`, `0-9` and `_`. |
+| Chunking | `chunk_text` | Sliding window of `max_words` (120) words with `overlap` (20). Requires `0 <= overlap < max_words`. Paragraph breaks are not preserved. |
+| Keyword search | `BM25` | Written from scratch, `k1=1.5`, `b=0.75`. Tokens are runs of letters, digits and `_`. |
 | Semantic search | `DenseIndex` | Cosine similarity over normalized embeddings. |
-| Fusion | `HybridRetriever.search` | Each ranking's top `pool` (20) chunks score `1 / (rrf_k + rank)`, with `rrf_k=60` and `rank` starting at 1. |
+| Fusion | `HybridRetriever.search` | Each ranking's top `pool` (20) chunks score `1 / (rrf_k + rank)`, with `rrf_k=60` and `rank` starting at 1. Chunks with a BM25 score of zero get no keyword points. |
 | Prompt | `build_prompt` | Tells the model to answer only from the context and cite chunk ids. |
-| Generation | `generate` | Calls the Anthropic API. See the known issues below. |
+| Generation | `generate` | Calls the Anthropic API and returns the answer text. |
 | Evaluation | `recall_at_k` | Share of questions whose expected document appears in the top `k` chunks. |
 
 ## Calling Claude
@@ -67,13 +67,10 @@ Any object with an `encode(list_of_strings)` method that returns a 2-D array wor
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 ```
 
-It does not work as written yet (first known issue).
+If a request is refused, the API retries it on a fallback model. `generate` raises `RuntimeError` if it is still refused.
 
-## Known issues
+## Limitations
 
-- `generate()` sends `temperature=0`, which `claude-sonnet-5-5` rejects with a 400 error. It also reads `content[0].text`, but the first block can be a thinking block.
-- `chunk_text` never finishes if `overlap >= max_words`, and memory use can grow until the process is killed.
-- BM25 chunks with a score of zero (no matching word) still receive fusion points.
-- An empty corpus raises `ZeroDivisionError`.
-- Text outside `a-z`, `0-9` and `_` is ignored by keyword search.
+- Keyword search splits on non-word characters, so languages written without spaces, such as Chinese or Japanese, are matched poorly.
+- The default embedding model is trained for English.
 - The evaluation is a four-question smoke test, not a measure of retrieval quality.
