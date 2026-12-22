@@ -76,8 +76,10 @@ Add `--bm25` to run keyword search only, without downloading the embedding model
 | Method | hit@1 | hit@3 | hit@10 | MRR@10 |
 |---|---|---|---|---|
 | BM25 | 0.670 | 0.814 | 0.910 | 0.757 |
-| Dense | not yet measured | | | |
-| Hybrid | not yet measured | | | |
+| Dense | 0.798 | 0.894 | 0.979 | 0.853 |
+| Hybrid | 0.771 | 0.894 | 0.979 | 0.839 |
+
+Both dense and hybrid search beat BM25. Hybrid did not beat dense alone here: it matched it on hit@3 and hit@10 and was slightly behind on hit@1 and MRR@10. With 188 claims, a gap that small may not be meaningful.
 
 ## Calling Claude
 
